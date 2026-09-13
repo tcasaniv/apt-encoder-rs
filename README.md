@@ -1,10 +1,10 @@
-# apt-encoder-rs 🛰️🦀
+# apt-encoder-rs 🛰️📡🦀
 
-Codificador **NOAA APT** (*Automatic Picture Transmission*) y modulador de audio AM de ultra alto rendimiento implementado en **Rust**.
+Codificador **NOAA APT** (*Automatic Picture Transmission*), modulador de audio AM y **modulador FM I/Q en banda base** de ultra alto rendimiento implementado en **Rust**.
 
-Inspirado en la suite [APT-Tx](https://github.com/tcasaniv/APT-Tx), este proyecto traslada todo el procesamiento intensivo de imagen y modulación DSP de Python/NumPy/SciPy a código nativo en Rust con soporte multi-objetivo:
+Inspirado en la suite [APT-Tx](https://github.com/tcasaniv/APT-Tx), este proyecto traslada todo el procesamiento intensivo de imagen y modulación DSP de Python/NumPy/SciPy/GNU Radio a código nativo en Rust con soporte multi-objetivo:
 
-- 🚀 **CLI independiente nativo**: Ejecutable de línea de comandos para codificar y modular por lotes.
+- 🚀 **CLI independiente nativo**: Ejecutable de línea de comandos para codificar imagen APT, generar audio WAV AM, exportar señales I/Q (WAV / RAW) o hacer streaming en tiempo real vía stdout hacia transmisores SDR como HackRF.
 - 📦 **Crate Rust nativo (
 lib)**: Para integrar directamente como dependencia en aplicaciones Rust.
 - 🌐 **WebAssembly (wasm32-unknown-unknown)**: Para navegadores y entornos serverless vía wasm-bindgen.
@@ -12,9 +12,9 @@ lib)**: Para integrar directamente como dependencia en aplicaciones Rust.
 
 ---
 
-## ⚙️ Especificaciones APT Implementadas
+## ⚙️ Especificaciones APT y FM SDR Implementadas
 
-1. **Preprocesamiento:**
+1. **Preprocesamiento de Imagen:**
    - Reescalado bicúbico / Lanczos a **909 px** de ancho manteniendo la relación de aspecto.
    - Conversión a escala de grises (Luma 8-bit).
    - Recorte automático de ambas imágenes a la **menor altura** entre ambas ({APT} = \min(H_A, H_B)$).
@@ -34,6 +34,15 @@ lib)**: Para integrar directamente como dependencia en aplicaciones Rust.
    - Tasa de transmisión APT: **2 líneas por segundo** (0.5 s por línea de imagen).
    - Frecuencia de muestreo configurable (predeterminada: **11025 Hz**, PCM 16-bit mono WAV).
 
+4. **Modulación FM y Generación de Señal I/Q para SDR:**
+   - Modulación analógica de frecuencia (FM) en banda base compleja: (t) = \cos(\phi(t))$, (t) = \sin(\phi(t))$.
+   - Desviación máxima configurable (típica NOAA APT: **17 kHz**).
+   - Tasa de muestreo SDR configurable (predeterminada: **288 kHz**, compatible con 1 MHz, 2.4 MHz, etc.).
+   - Formatos de salida SDR:
+     - Archivo WAV de 2 canales I/Q (16-bit PCM).
+     - Archivo binario RAW float32 interleaved.
+     - Streaming directo a tubería estándar (stdout) en int8 (HackRF), int16 o float32.
+
 ---
 
 ## 🛠️ Instalación y Compilación
@@ -45,7 +54,7 @@ lib)**: Para integrar directamente como dependencia en aplicaciones Rust.
 ```bash
 cargo build --release
 ```
-Los artefactos generados en target/release/:
+Artefactos generados en target/release/:
 - **CLI:** apt-cli (o apt-cli.exe en Windows)
 - **Librería Dinámica C:** apt_encoder.dll (Windows), libapt_encoder.so (Linux) o libapt_encoder.dylib (macOS)
 
@@ -54,29 +63,29 @@ Los artefactos generados en target/release/:
 rustup target add wasm32-unknown-unknown
 cargo build --lib --target wasm32-unknown-unknown --features wasm --release
 ```
-O usando wasm-pack:
-```bash
-wasm-pack build --target web -- --features wasm
-```
 
 ---
 
 ## 🖥️ Uso como CLI
 
+### Modo Estándar (Imagen APT + Audio AM)
 ```bash
-apt-cli --img-a imagen_a.png --img-b imagen_b.jpg --out-img apt_salida.png --out-wav apt_audio.wav
+apt-cli --img-a canal_a.png --img-b canal_b.jpg --out-img apt.png --out-wav apt_audio.wav
 ```
 
-### Argumentos CLI:
-```text
-Opciones:
-  -a, --img-a <IMG_A>            Ruta de la Imagen A (Canal A) [requerido]
-  -b, --img-b <IMG_B>            Ruta de la Imagen B (Canal B) [requerido]
-  -o, --out-img <OUT_IMG>        Ruta para la imagen APT [default: apt_encoded_image.png]
-  -w, --out-wav <OUT_WAV>        Ruta para el audio WAV [default: apt_generated_audio.wav]
-  -s, --sample-rate <RATE>       Tasa de muestreo WAV en Hz [default: 11025]
-  -h, --help                     Muestra ayuda
-  -V, --version                  Muestra versión
+### Generar Señal I/Q modulada en FM para SDR
+```bash
+# Guardar archivo WAV I/Q de 2 canales (288 kHz)
+apt-cli --img-a canal_a.png --img-b canal_b.jpg --out-iq-wav apt_iq.wav --sdr-rate 288000
+
+# Guardar archivo binario RAW I/Q float32
+apt-cli --img-a canal_a.png --img-b canal_b.jpg --out-iq-raw apt_iq.raw --sdr-rate 288000
+```
+
+### Streaming directo a SDR (HackRF) por tubería stdout
+```bash
+apt-cli --img-a canal_a.png --img-b canal_b.jpg --stdout --stdout-format int8 --sdr-rate 288000 \
+  | hackrf_transfer -t - -f 137100000 -s 288000 -a 1 -x 32
 ```
 
 ---
@@ -94,16 +103,18 @@ Ejemplo de código:
 use apt_encoder::{process_apt_pipeline, DEFAULT_SAMPLE_RATE};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (apt_img, wav_samples) = process_apt_pipeline(
+    let iq_samples = process_apt_to_iq(
         "canal_a.jpg",
         "canal_b.png",
-        Some("apt_output.png"),
+        Some("apt.png"),
         Some("apt_audio.wav"),
+        Some("apt_iq.wav"),
         DEFAULT_SAMPLE_RATE,
+        DEFAULT_SDR_SAMPLE_RATE,
+        DEFAULT_FM_MAX_DEVIATION,
     )?;
 
-    println!("Dimensiones imagen APT: {}x{}", apt_img.width(), apt_img.height());
-    println!("Muestras de audio generadas: {}", wav_samples.len());
+    println!("Muestras I/Q generadas: {}", iq_samples.len());
     Ok(())
 }
 ```
@@ -112,14 +123,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 🔌 Uso desde C / C++ / Python (FFI Dinámica)
 
-Firma expuesta C-ABI:
+Firma expuesta C-ABI para FM I/Q:
 ```c
-int32_t apt_process_files(
+int32_t apt_process_to_iq(
     const char* img_a_path,
     const char* img_b_path,
-    const char* out_apt_image_path,
-    const char* out_wav_path,
-    uint32_t sample_rate
+    const char* out_iq_wav_path,
+    uint32_t sdr_sample_rate,
+    float max_deviation
 );
 ```
 
@@ -128,40 +139,13 @@ Ejemplo de llamada en **Python** con ctypes:
 import ctypes
 
 lib = ctypes.CDLL("./target/release/apt_encoder.dll") # o .so en Linux
-lib.apt_process_files.argtypes = [
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_char_p,
-    ctypes.c_uint32
+lib.apt_process_to_iq.argtypes = [
+    ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32, ctypes.c_float
 ]
-lib.apt_process_files.restype = ctypes.c_int32
+lib.apt_process_to_iq.restype = ctypes.c_int32
 
-ret = lib.apt_process_files(
-    b"img_a.png",
-    b"img_b.png",
-    b"salida_apt.png",
-    b"salida_audio.wav",
-    11025
-)
-assert ret == 0, "Error en el procesamiento APT"
-```
-
----
-
-## 🌐 Uso en WebAssembly (JavaScript / TypeScript)
-
-```javascript
-import init, { process_apt_wasm } from './pkg/apt_encoder.js';
-
-await init();
-
-const imgABytes = new Uint8Array(await (await fetch('imgA.jpg')).arrayBuffer());
-const imgBBytes = new Uint8Array(await (await fetch('imgB.jpg')).arrayBuffer());
-
-// Retorna ancho, alto, buffer de imagen raw y muestras de audio i16
-const result = process_apt_wasm(imgABytes, imgBBytes, 11025);
-console.log(APT x, audio samples: );
+ret = lib.apt_process_to_iq(b"a.png", b"b.png", b"apt_iq.wav", 288000, 17000.0)
+assert ret == 0, "Error modulando APT a FM I/Q"
 ```
 
 ---

@@ -53,4 +53,16 @@ mod tests {
         let expected_samples = (11025.0 * (0.5 * 20.0)) as usize;
         assert_eq!(samples.len(), expected_samples);
     }
+
+    #[test]
+    fn test_fm_iq_modulation() {
+        let audio_samples = vec![1000i16; 11025]; // 1 segundo de audio
+        let iq = fm_modulate(&audio_samples, 11025, 288000, 17000.0);
+        assert_eq!(iq.len(), 288000);
+
+        for &(i, q) in &iq {
+            let mag = (i * i + q * q).sqrt();
+            assert!((mag - 1.0).abs() < 1e-3, "Magnitud de envolvente FM debe ser constante ~1.0");
+        }
+    }
 }

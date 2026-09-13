@@ -1,6 +1,11 @@
+pub mod fm_modulation;
+pub mod output;
+
 use image::{imageops, DynamicImage, GrayImage, ImageReader, Luma};
 use std::f64::consts::PI;
 use std::path::Path;
+
+pub use fm_modulation::{fm_modulate, DEFAULT_FM_MAX_DEVIATION, DEFAULT_SDR_SAMPLE_RATE};
 
 pub const APT_IMAGE_WIDTH: u32 = 2080;
 pub const CHANNEL_WIDTH: u32 = 909;
@@ -221,6 +226,39 @@ pub fn process_apt_pipeline<P: AsRef<Path>>(
     Ok((apt_img, samples))
 }
 
+/// Pipeline APT con modulación FM para SDR (genera muestras I/Q y opcionalmente archivos WAV I/Q / RAW)
+pub fn process_apt_to_iq<P: AsRef<Path>>(
+    img_a_path: P,
+    img_b_path: P,
+    output_apt_image_path: Option<P>,
+    output_audio_wav_path: Option<P>,
+    output_iq_wav_path: Option<P>,
+    audio_sample_rate: u32,
+    sdr_sample_rate: u32,
+    max_deviation: f32,
+) -> Result<Vec<(f32, f32)>, Box<dyn std::error::Error>> {
+    let (_apt_img, audio_samples) = process_apt_pipeline(
+        img_a_path,
+        img_b_path,
+        output_apt_image_path,
+        output_audio_wav_path,
+        audio_sample_rate,
+    ).map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+
+    let iq_samples = fm_modulate(
+        &audio_samples,
+        audio_sample_rate,
+        sdr_sample_rate,
+        max_deviation,
+    );
+
+    if let Some(ref iq_wav) = output_iq_wav_path {
+        output::write_iq_wav(iq_wav.as_ref(), &iq_samples, sdr_sample_rate)?;
+    }
+
+    Ok(iq_samples)
+}
+
 // -------------------------------------------------------------
 // Interfaz C-ABI (para librerías dinámicas .dll / .so / FFI C)
 // -------------------------------------------------------------
@@ -268,6 +306,51 @@ pub unsafe extern "C" fn apt_process_files(
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn apt_process_to_iq(
+    img_a_path: *const c_char,
+    img_b_path: *const c_char,
+    out_iq_wav_path: *const c_char,
+    sdr_sample_rate: u32,
+    max_deviation: f32,
+) -> i32 {
+    if img_a_path.is_null() || img_b_path.is_null() {
+        return -1;
+    }
+
+    let c_str_a = match CStr::from_ptr(img_a_path).to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let c_str_b = match CStr::from_ptr(img_b_path).to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+
+    let out_iq_wav = if !out_iq_wav_path.is_null() {
+        CStr::from_ptr(out_iq_wav_path).to_str().ok()
+    } else {
+        None
+    };
+
+    let sdr_sr = if sdr_sample_rate == 0 { DEFAULT_SDR_SAMPLE_RATE } else { sdr_sample_rate };
+    let dev = if max_deviation <= 0.0 { DEFAULT_FM_MAX_DEVIATION } else { max_deviation };
+
+    match process_apt_to_iq(
+        c_str_a,
+        c_str_b,
+        None::<&str>,
+        None::<&str>,
+        out_iq_wav,
+        DEFAULT_SAMPLE_RATE,
+        sdr_sr,
+        dev,
+    ) {
+        Ok(_) => 0,
+        Err(_) => -3,
+    }
+}
+
 // -------------------------------------------------------------
 // Interfaz WebAssembly (wasm-bindgen)
 // -------------------------------------------------------------
@@ -281,6 +364,7 @@ pub struct AptWasmResult {
     height: u32,
     image_data: Vec<u8>,
     audio_samples: Vec<i16>,
+    iq_samples_interleaved: Vec<f32>,
 }
 
 #[cfg(feature = "wasm")]
@@ -305,6 +389,11 @@ impl AptWasmResult {
     pub fn audio_samples(&self) -> Vec<i16> {
         self.audio_samples.clone()
     }
+
+    #[wasm_bindgen(getter)]
+    pub fn iq_samples(&self) -> Vec<f32> {
+        self.iq_samples_interleaved.clone()
+    }
 }
 
 #[cfg(feature = "wasm")]
@@ -313,6 +402,8 @@ pub fn process_apt_wasm(
     img_a_bytes: &[u8],
     img_b_bytes: &[u8],
     sample_rate: Option<u32>,
+    sdr_sample_rate: Option<u32>,
+    max_deviation: Option<f32>,
 ) -> Result<AptWasmResult, JsValue> {
     let img_a = image::load_from_memory(img_a_bytes)
         .map_err(|e| JsValue::from_str(&format!("Error decodificando imagen A: {}", e)))?;
@@ -328,10 +419,21 @@ pub fn process_apt_wasm(
     let sr = sample_rate.unwrap_or(DEFAULT_SAMPLE_RATE);
     let samples = modulate_apt(&apt_img, sr);
 
+    let sdr_sr = sdr_sample_rate.unwrap_or(DEFAULT_SDR_SAMPLE_RATE);
+    let dev = max_deviation.unwrap_or(DEFAULT_FM_MAX_DEVIATION);
+    let iq = fm_modulate(&samples, sr, sdr_sr, dev);
+
+    let mut interleaved = Vec::with_capacity(iq.len() * 2);
+    for (i, q) in iq {
+        interleaved.push(i);
+        interleaved.push(q);
+    }
+
     Ok(AptWasmResult {
         width: APT_IMAGE_WIDTH,
         height,
         image_data: apt_img.into_raw(),
         audio_samples: samples,
+        iq_samples_interleaved: interleaved,
     })
 }
