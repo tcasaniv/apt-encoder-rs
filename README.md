@@ -159,4 +159,4 @@ cargo test
 
 ## 📄 Licencia
 
-MIT.
+Este proyecto está bajo la licencia **GPL-3.0-or-later**. Consulta el archivo [LICENSE](LICENSE) para más detalles.
