@@ -265,6 +265,12 @@ pub fn process_apt_to_iq<P: AsRef<Path>>(
 use std::ffi::CStr;
 use std::os::raw::c_char;
 
+/// C-ABI entry point to process APT image files into APT composite image and AM audio.
+///
+/// # Safety
+///
+/// The caller must ensure that `img_a_path` and `img_b_path` are non-null, valid C strings.
+/// If `out_apt_image_path` or `out_wav_path` are non-null, they must point to valid C strings.
 #[no_mangle]
 pub unsafe extern "C" fn apt_process_files(
     img_a_path: *const c_char,
@@ -306,6 +312,12 @@ pub unsafe extern "C" fn apt_process_files(
     }
 }
 
+/// C-ABI entry point to process APT image files directly into FM-modulated I/Q baseband audio.
+///
+/// # Safety
+///
+/// The caller must ensure that `img_a_path` and `img_b_path` are non-null, valid C strings.
+/// If `out_iq_wav_path` is non-null, it must point to a valid C string.
 #[no_mangle]
 pub unsafe extern "C" fn apt_process_to_iq(
     img_a_path: *const c_char,
