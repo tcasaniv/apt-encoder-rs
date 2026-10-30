@@ -2,13 +2,24 @@
 name = "apt-encoder"
 version = "0.1.0"
 edition = "2021"
-authors = ["APT-Tx Contributors"]
-description = "High-performance NOAA APT (Automatic Picture Transmission) encoder and audio modulator in Rust"
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/apt-tx/apt-encoder-rs"
+authors = ["Terry Joel Casani Valencia"]
+description = "High-performance NOAA APT (Automatic Picture Transmission) encoder, AM audio modulator and FM I/Q synthesizer in Rust"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/tcasaniv/apt-encoder-rs"
+homepage = "https://github.com/tcasaniv/apt-encoder-rs"
+documentation = "https://docs.rs/apt-encoder"
 readme = "README.md"
 keywords = ["apt", "noaa", "satellite", "sdr", "dsp"]
 categories = ["multimedia::encoding", "science"]
+exclude = [
+    "/.github",
+    "/dist",
+    "*.wav",
+    "*.png",
+    "*.raw",
+    "*.bin",
+    "*.iq"
+]
 
 [lib]
 name = "apt_encoder"
